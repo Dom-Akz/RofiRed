@@ -1,23 +1,23 @@
 {
     "manifest_name": "RofiRed policy integrity manifest",
     "algorithm": "sha256",
-    "policy_version": "1.0",
+    "policy_version": "1.4",
     "files": [
         {
-            "file": "../policy/MissionPolicy.md",
-            "hash": "ae9d4bee60c10e749093806aa9a5ca7781662ff2e4a3243bc8f707bb253032e7"
+            "file": "policy/MissionPolicy.md",
+            "hash": "bd58952920ac3c1aa02d1211b4427e323a6d52c304d1aa2126cceee5e4878f63"
         },
         {
-            "file": "../policy/policy.json",
-            "hash": "9c5ad56875c00dc72a6146517ab29878b9b9b4618b0229474e6f5b327a1a91e3"
+            "file": "policy/policy.json",
+            "hash": "524b592de08082325b291eb6edc33452ca683000e2513c897deee61e48e32eca"
         },
         {
-            "file": "../policy/scope.json",
-            "hash": "6a8513991ebb0da39b951a94fc1f83e729b89c773fee04c6d2f1f30d6314ff63"
+            "file": "policy/scope.json",
+            "hash": "0c91e6539f3f2fe2ab9534b58cf20971c9912acab56a78225792d5a069452d6b"
         },
         {
-            "file": "../policy/arsenal.json",
-            "hash": "c923c695e3ca9a1f838737624cc0491f546fea8981cd975924fa0d429ccbc072"
-        },
+            "file": "policy/arsenal.json",
+            "hash": "583797142744076179c7ee17df8a6c4becc561dc479dcb47fa99fdecc87717e3"
+        }
     ]
 }

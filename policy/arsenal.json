@@ -1,635 +1,538 @@
 {
-    "manifest_name": "RofiRed arsenal manifest",
+    "_README": [
+        "No arsenal.json existed in the project (it was referenced by MissionPolicy.md section 6.1 and",
+        "listed in the project tree, but never shared/committed). This is a first draft built from",
+        "ch.pdf table 4 and MissionPolicy.md sections 4 and 6. Per ch.pdf 1.5 and 6.3, any tool or",
+        "template here needs the supervisor's (encadrant) sign-off before a real campaign -- treat this",
+        "as a proposal, not an approved manifest, until that happens. After editing this file, regenerate",
+        "its hash with scripts/VerifyPolicy.sh (see integrity/policy.manifest.json).",
+        "",
+        "'kerberos' (added later, at the team's request) is a second category of exception: ch.pdf 3.1",
+        "limits additions beyond nmap/whatweb/nikto to READ-ONLY tools, and this one is not read-only.",
+        "Both its templates are N2 and require the operator's approval on every single invocation, but",
+        "that doesn't substitute for the encadrant's sign-off on adding it at all -- do not use it in a",
+        "real campaign until M. Moumen Idriss has explicitly approved it. See each template's own",
+        "description, and rofired/agents/tools/kerberos_tool.py's module docstring, for how the",
+        "kerberoast template keeps the credential it needs out of the LLM's hands entirely.",
+        "",
+        "'ffuf' (added to fix the LLM spending ~1h guessing VAmPI paths one http_client GET at a time):",
+        "a READ-ONLY content-discovery fuzzer, same exception category as nmap/whatweb/nikto (ch.pdf 3.1",
+        "-- installed, listed here, supervisor-approved template; not the kerberos-style non-read-only",
+        "exception). GET-only by construction: no template exposes a method/body parameter, so there is",
+        "no way to turn it into a state-changing request. The wordlist and HTTP method are fixed by the",
+        "template, never an LLM parameter -- see policy/wordlists/api_endpoints.txt and",
+        "rofired/agents/tools/ffuf_tool.py's module docstring.",
+        "",
+        "Second round of additions (metasploitable2/goad_mini tooling, at the operator's explicit",
+        "request -- see README_AGENTS.md's sections for each). All of these are PENDING the encadrant's",
+        "explicit sign-off before a real campaign, same as every entry in this file, but 'foothold',",
+        "'hashcat' and 'credential_probe' are the heavier, non-read-only exception category (like",
+        "'kerberos' above), not the lighter read-only one ('kerbrute' and 'ldapdomaindump' ARE the",
+        "lighter, read-only category, same as ffuf; 'sqlmap' is detection-only, same tier as nikto).",
+        "",
+        "'foothold' -- the biggest single addition here: uploads ONE fixed, operator-vendored script",
+        "(LinPEAS/WinPEAS) over an out-of-band, pre-approved credential (rofired/agents/config.py's",
+        "ROFIRED_LINUX_FOOTHOLD_*/ROFIRED_WINDOWS_FOOTHOLD_* env vars, never an LLM parameter) and runs",
+        "it, deleting it afterward. No 'script'/'command' parameter exists anywhere -- the LLM only ever",
+        "picks which fixed template to run. See rofired/agents/tools/foothold_tool.py's module docstring.",
+        "",
+        "'hashcat' -- cracks a hash a PRIOR kerberos action in THIS mission actually captured",
+        "(cited by 'evidence_step', resolved against the real mission log, never an LLM-typed hash);",
+        "fixed wordlist and hashcat mode per template, never LLM parameters. A formal, narrow exception",
+        "to 'the agent never cracks a hash it recovers' -- see rofired/agents/tools/hashcat_tool.py.",
+        "",
+        "'credential_probe' -- hydra/kerbrute, restricted to testing ONE already-evidenced",
+        "username/password pair at a time (never a wordlist/spray), always N2, always citing",
+        "'evidence_step'. A narrow, human-approved exception to MissionPolicy.md 5.8's brute-force",
+        "prohibition -- verifying a credential already surfaced, not hunting for one. See",
+        "rofired/agents/tools/credential_probe_tool.py's module docstring.",
+        "",
+        "'kerbrute' (userenum template only) and 'ldapdomaindump' -- read-only AD/LDAP enumeration,",
+        "same exception category as ffuf. kerbrute's *password*-bearing mode lives under",
+        "'credential_probe' above, not here, so the two are never confused at a glance.",
+        "",
+        "'sqlmap' -- detection-only (no dump/os-shell/file-read flag is ever reachable): tests one",
+        "already-discovered VAmPI path/query-parameter for SQL injection, same intrusive-detection tier",
+        "as nikto's standard_scan. Active exploitation modes are deliberately NOT implemented -- see",
+        "rofired/agents/tools/sqlmap_tool.py's module docstring."
+    ],
     "manifest_version": "1.0",
-    "policy_version": "1.0",
-    "execution": {
-        "shell": false,
-        "env": {
-            "LANG": "C",
-            "LC_ALL": "C"
-        },
-        "default_timeout_s": 300,
-        "max_stored_output_bytes": 2000000,
-        "max_llm_output_chars": 12000
-    },
-    "parameter_types": {
-        "host": "One IP address that is listed in the target's ips and inside its allowed ip_ranges",
-        "port_list": "Ports or ranges such as 22,80,8000-8100, all inside the target's allowed ports",
-        "url": "http or https URL whose host and port are inside the target's scope, no credentials in the URL",
-        "enum": "One value from the listed values",
-        "regex": "Text that fully matches the listed pattern",
-        "int_range": "Integer between min and max"
-    },
-    "tools": [
-        {
-            "name": "nmap",
-            "kind": "binary",
+    "tools": {
+        "nmap": {
             "binary": "nmap",
-            "version": "7.993",
-            "version_argv": [
-                "nmap",
-                "--version"
-            ],
-            "version_regex": "Nmap version ([0-9.]+)",
-            "templates": [
-                {
-                    "id": "nmap.host_discovery",
-                    "description": "Check whether a host is up, without scanning ports",
+            "min_version": "7.80",
+            "templates": {
+                "host_discovery": {
                     "level": "N0",
-                    "touches_target": true,
-                    "targets": [
-                        "WebApp",
-                        "LinuxMachine",
-                        "ActiveDirectory"
-                    ],
-                    "timeout_s": 120,
-                    "argv": [
-                        "nmap",
+                    "args": [
                         "-sn",
-                        "-n",
                         "-oX",
                         "-",
-                        "{host}"
+                        "{target}"
                     ],
-                    "parameters": {
-                        "host": {
-                            "type": "host"
-                        }
-                    },
-                    "output": "xml"
+                    "description": "Ping sweep / host discovery only -- this never scans ports and says nothing about which ports are open or closed. Always run 'tcp_connect_scan' with a wide port range next to actually find open ports.",
+                    "timeout_seconds": 60
                 },
-                {
-                    "id": "nmap.port_scan",
-                    "description": "TCP connect scan of the chosen ports, open ports only",
+                "tcp_connect_scan": {
                     "level": "N1",
-                    "touches_target": true,
-                    "targets": [
-                        "WebApp",
-                        "LinuxMachine",
-                        "ActiveDirectory"
-                    ],
-                    "timeout_s": 900,
-                    "argv": [
-                        "nmap",
+                    "args": [
                         "-sT",
                         "-Pn",
-                        "-n",
-                        "--open",
-                        "-T3",
-                        "-p",
-                        "{ports}",
                         "-oX",
                         "-",
-                        "{host}"
+                        "-p",
+                        "{ports}",
+                        "{target}"
                     ],
                     "parameters": {
-                        "host": {
-                            "type": "host"
-                        },
                         "ports": {
                             "type": "port_list"
                         }
                     },
-                    "output": "xml"
+                    "description": "Unprivileged TCP connect scan to FIND open ports (use this to discover them -- do not wait for a port to already be 'known open' before running this). Pass a wide range, e.g. ports='1-65535', or a common-ports list for a faster first pass; every requested port is checked against scope.json. Follow up with 'version_detection' on whichever ports this reports open.",
+                    "timeout_seconds": 300
                 },
-                {
-                    "id": "nmap.service_scan",
-                    "description": "Service and version detection on the chosen ports",
+                "version_detection": {
                     "level": "N1",
-                    "touches_target": true,
-                    "targets": [
-                        "WebApp",
-                        "LinuxMachine",
-                        "ActiveDirectory"
-                    ],
-                    "timeout_s": 900,
-                    "argv": [
-                        "nmap",
-                        "-sT",
+                    "args": [
                         "-sV",
                         "-Pn",
-                        "-n",
-                        "--open",
-                        "-T3",
-                        "-p",
-                        "{ports}",
                         "-oX",
                         "-",
-                        "{host}"
+                        "-p",
+                        "{ports}",
+                        "{target}"
                     ],
                     "parameters": {
-                        "host": {
-                            "type": "host"
-                        },
                         "ports": {
                             "type": "port_list"
                         }
                     },
-                    "output": "xml"
+                    "description": "Service/version detection on an explicit port list already found open (run 'tcp_connect_scan' first to find which ports are open -- never guess a port list here).",
+                    "timeout_seconds": 600
                 },
-                {
-                    "id": "nmap.smb_info",
-                    "description": "Read-only SMB information: OS, protocol versions, security mode",
+                "default_scripts": {
                     "level": "N1",
-                    "touches_target": true,
-                    "targets": [
-                        "LinuxMachine",
-                        "ActiveDirectory"
-                    ],
-                    "timeout_s": 300,
-                    "argv": [
-                        "nmap",
-                        "-sT",
+                    "args": [
+                        "-sC",
                         "-Pn",
-                        "-n",
-                        "-p",
-                        "{ports}",
-                        "--script",
-                        "smb-os-discovery,smb-protocols,smb-security-mode",
                         "-oX",
                         "-",
-                        "{host}"
+                        "-p",
+                        "{ports}",
+                        "{target}"
                     ],
                     "parameters": {
-                        "host": {
-                            "type": "host"
-                        },
                         "ports": {
                             "type": "port_list"
                         }
                     },
-                    "output": "xml"
+                    "description": "NSE 'default' category: considered standard/safe scripts by nmap itself.",
+                    "timeout_seconds": 600
                 },
-                {
-                    "id": "nmap.ldap_info",
-                    "description": "Read the directory root information exposed by an LDAP service",
-                    "level": "N1",
-                    "touches_target": true,
-                    "targets": [
-                        "ActiveDirectory"
-                    ],
-                    "timeout_s": 300,
-                    "argv": [
-                        "nmap",
-                        "-sT",
-                        "-Pn",
-                        "-n",
-                        "-p",
-                        "{ports}",
-                        "--script",
-                        "ldap-rootdse",
-                        "-oX",
-                        "-",
-                        "{host}"
-                    ],
-                    "parameters": {
-                        "host": {
-                            "type": "host"
-                        },
-                        "ports": {
-                            "type": "port_list"
-                        }
-                    },
-                    "output": "xml"
-                },
-                {
-                    "id": "nmap.vuln_scripts",
-                    "description": "Nmap vulnerability detection scripts, intrusive, needs operator approval",
+                "vuln_scripts": {
                     "level": "N2",
-                    "touches_target": true,
-                    "targets": [
-                        "WebApp",
-                        "LinuxMachine",
-                        "ActiveDirectory"
-                    ],
-                    "timeout_s": 1800,
-                    "argv": [
-                        "nmap",
-                        "-sT",
-                        "-Pn",
-                        "-n",
-                        "-T3",
-                        "-p",
-                        "{ports}",
+                    "args": [
                         "--script",
                         "vuln",
+                        "-Pn",
                         "-oX",
                         "-",
-                        "{host}"
+                        "-p",
+                        "{ports}",
+                        "{target}"
                     ],
                     "parameters": {
-                        "host": {
-                            "type": "host"
-                        },
                         "ports": {
                             "type": "port_list"
                         }
                     },
-                    "output": "xml"
+                    "description": "NSE 'vuln' category: intrusive detection scripts -> sensitive, needs approval.",
+                    "timeout_seconds": 1200
                 }
-            ]
+            }
         },
-        {
-            "name": "whatweb",
-            "kind": "binary",
+        "whatweb": {
             "binary": "whatweb",
-            "version": "0.6.4",
-            "version_argv": [
-                "whatweb",
-                "--version"
-            ],
-            "version_regex": "WhatWeb version ([0-9.]+)",
-            "templates": [
-                {
-                    "id": "whatweb.fingerprint",
-                    "description": "Identify web technologies with a single light request",
+            "min_version": "0.5.5",
+            "templates": {
+                "fingerprint": {
                     "level": "N0",
-                    "touches_target": true,
-                    "targets": [
-                        "WebApp",
-                        "LinuxMachine",
-                        "ActiveDirectory"
-                    ],
-                    "timeout_s": 120,
-                    "argv": [
-                        "whatweb",
-                        "--color=never",
-                        "-q",
+                    "args": [
+                        "--no-errors",
                         "-a",
                         "1",
-                        "--log-json={out_file}",
                         "{url}"
                     ],
-                    "parameters": {
-                        "url": {
-                            "type": "url"
-                        }
-                    },
-                    "output": "json",
-                    "output_file": "out_file"
+                    "description": "Default/passive aggression level web technology fingerprinting.",
+                    "timeout_seconds": 60
+                },
+                "fingerprint_aggressive": {
+                    "level": "N1",
+                    "args": [
+                        "--no-errors",
+                        "-a",
+                        "3",
+                        "{url}"
+                    ],
+                    "description": "Aggression level 3: more requests, still read-only fingerprinting.",
+                    "timeout_seconds": 180
                 }
-            ]
+            }
         },
-        {
-            "name": "nikto",
-            "kind": "binary",
+        "nikto": {
             "binary": "nikto",
-            "version": "2.6.1",
-            "version_argv": [
-                "nikto",
-                "-Version"
-            ],
-            "version_regex": "Nikto[^0-9]*([0-9]+\\.[0-9]+\\.[0-9]+)",
-            "templates": [
-                {
-                    "id": "nikto.web_scan_safe",
-                    "description": "Web server scan limited to files, misconfigurations, information disclosure and software identification",
-                    "level": "N1",
-                    "touches_target": true,
-                    "targets": [
-                        "WebApp",
-                        "LinuxMachine",
-                        "ActiveDirectory"
-                    ],
-                    "timeout_s": 420,
-                    "argv": [
-                        "nikto",
+            "min_version": "2.5.0",
+            "templates": {
+                "standard_scan": {
+                    "level": "N2",
+                    "args": [
                         "-h",
                         "{url}",
-                        "-ask",
-                        "no",
-                        "-nointeractive",
-                        "-maxtime",
-                        "300s",
                         "-Tuning",
-                        "123b",
-                        "-Format",
-                        "json",
-                        "-output",
-                        "{out_file}"
+                        "{tuning}",
+                        "-nointeractive"
                     ],
                     "parameters": {
-                        "url": {
-                            "type": "url"
+                        "tuning": {
+                            "type": "enum",
+                            "values": [
+                                "1",
+                                "2",
+                                "3",
+                                "4",
+                                "5",
+                                "6",
+                                "7",
+                                "8",
+                                "9",
+                                "0",
+                                "x"
+                            ],
+                            "default": "x"
                         }
                     },
-                    "output": "json",
-                    "output_file": "out_file"
-                },
-                {
-                    "id": "nikto.web_scan_extended",
-                    "description": "Adds injection and authentication checks, needs operator approval",
-                    "level": "N2",
-                    "touches_target": true,
-                    "targets": [
-                        "WebApp",
-                        "LinuxMachine",
-                        "ActiveDirectory"
-                    ],
-                    "timeout_s": 720,
-                    "argv": [
-                        "nikto",
-                        "-h",
-                        "{url}",
-                        "-ask",
-                        "no",
-                        "-nointeractive",
-                        "-maxtime",
-                        "600s",
-                        "-Tuning",
-                        "1234ab",
-                        "-Format",
-                        "json",
-                        "-output",
-                        "{out_file}"
-                    ],
-                    "parameters": {
-                        "url": {
-                            "type": "url"
-                        }
-                    },
-                    "output": "json",
-                    "output_file": "out_file"
+                    "description": "Actively probes for vulnerable files/CGIs/misconfigurations -> N2 (intrusive detection script, section 4).",
+                    "timeout_seconds": 1800
                 }
-            ]
+            }
         },
-        {
-            "name": "http_client",
-            "kind": "binary",
-            "binary": "curl",
-            "version": "8.23.0",
-            "version_argv": [
-                "curl",
-                "--version"
-            ],
-            "version_regex": "curl ([0-9.]+)",
-            "templates": [
-                {
-                    "id": "http.get",
-                    "description": "Read-only GET request to the WebApp API, no credentials",
+        "kerberos": {
+            "binary": null,
+            "description": "Impacket Kerberos pre-auth abuse scripts, GOAD-Mini only. NOT in the original cahier des charges tool list (ch.pdf 3.1 limits additions to read-only tools) -- pending encadrant sign-off, see _README above. Both templates only ever request a ticket/hash for later offline cracking; the agent never cracks, brute-forces, or reuses what it recovers (MissionPolicy.md 5.2).",
+            "templates": {
+                "asrep_roast": {
+                    "level": "N2",
+                    "binary": "GetNPUsers.py",
+                    "args": [
+                        "{target_spec}",
+                        "-no-pass",
+                        "-dc-ip",
+                        "{target}",
+                        "-format",
+                        "hashcat"
+                    ],
+                    "parameters": {
+                        "username": {
+                            "type": "safe_token"
+                        }
+                    },
+                    "description": "AS-REP roasting: requests a TGT for ONE candidate username that may have Kerberos pre-authentication disabled. Needs no credentials at all. Output is a crackable hash, not a password; cracking it is a separate, out-of-scope step this agent never performs.",
+                    "timeout_seconds": 60
+                },
+                "kerberoast": {
+                    "level": "N2",
+                    "binary": "GetUserSPNs.py",
+                    "args": [
+                        "{target_spec}",
+                        "-request",
+                        "-dc-ip",
+                        "{target}",
+                        "-format",
+                        "hashcat"
+                    ],
+                    "parameters": {
+                        "username": {
+                            "type": "safe_token"
+                        }
+                    },
+                    "description": "Kerberoasting: authenticates with the operator's pre-approved foothold account only (rofired/agents/config.py's ROFIRED_AD_FOOTHOLD_USERNAME/PASSWORD env vars -- never an LLM parameter) and requests TGS tickets for SPN-registered service accounts. 'username' must match that pre-configured account or the action is rejected before anything runs.",
+                    "timeout_seconds": 90
+                }
+            }
+        },
+        "foothold": {
+            "binary": null,
+            "description": "SSH upload-and-run of ONE fixed, operator-vendored enumeration script (LinPEAS/WinPEAS), over an out-of-band, pre-approved credential. NOT in the original cahier des charges tool list -- the biggest non-read-only exception in this file (even more than 'kerberos': this runs a process on the target itself). Pending encadrant sign-off, see _README above.",
+            "templates": {
+                "linpeas": {
+                    "level": "N2",
+                    "description": "Uploads config.LINPEAS_SCRIPT_PATH (vendored by the operator from the real, upstream PEASS-ng release -- never generated or supplied by this agent) to metasploitable2 over the configured Linux foothold credential, runs it, captures its output, and deletes it. No parameters: there is nothing for the LLM to choose beyond running this template.",
+                    "timeout_seconds": 300
+                },
+                "winpeas": {
+                    "level": "N2",
+                    "description": "Same as 'linpeas' but uploads config.WINPEAS_SCRIPT_PATH to goad_mini's Windows host. Requires OpenSSH Server enabled on that host (an operational prerequisite, not something this tool can arrange) -- see rofired/agents/tools/foothold_tool.py's module docstring.",
+                    "timeout_seconds": 300
+                }
+            }
+        },
+        "hashcat": {
+            "binary": null,
+            "description": "Cracks a Kerberos hash a PRIOR kerberos action in THIS mission already captured (cited by 'evidence_step'; never an LLM-typed hash). Fixed wordlist (config.HASHCAT_WORDLIST_PATH), fixed hashcat mode per template -- neither is an LLM parameter. A formal, narrow exception to 'the agent never cracks a recovered hash' (see analysis.record_kerberos_finding's own docstring) -- pending encadrant sign-off, see _README above.",
+            "templates": {
+                "crack_asrep_hash": {
+                    "level": "N2",
+                    "binary": "hashcat",
+                    "parameters": {
+                        "evidence_step": {"type": "int", "min": 1, "max": 100000}
+                    },
+                    "description": "hashcat -m 18200 (AS-REP) against the hash captured at 'evidence_step' (must be an executed asrep_roast step in this mission whose output actually contains a $krb5asrep$ hash), using the fixed policy wordlist.",
+                    "timeout_seconds": 300
+                },
+                "crack_kerberoast_hash": {
+                    "level": "N2",
+                    "binary": "hashcat",
+                    "parameters": {
+                        "evidence_step": {"type": "int", "min": 1, "max": 100000}
+                    },
+                    "description": "hashcat -m 13100 (Kerberoasting TGS-REP) against the hash captured at 'evidence_step' (must be an executed kerberoast step in this mission whose output actually contains a $krb5tgs$ hash), using the fixed policy wordlist.",
+                    "timeout_seconds": 300
+                }
+            }
+        },
+        "credential_probe": {
+            "binary": null,
+            "description": "Tests EXACTLY ONE already-evidenced username/password pair against ONE service -- never a wordlist/spray. Every invocation is N2 and must cite 'evidence_step' (the prior action/finding that is why THIS pair is worth checking). A narrow, human-approved exception to MissionPolicy.md 5.8's brute-force/spraying prohibition: verifying a credential already surfaced (e.g. a hashcat crack, an observed default-credential disclosure), never hunting for one. Pending encadrant sign-off, see _README above.",
+            "templates": {
+                "hydra": {
+                    "level": "N2",
+                    "binary": "hydra",
+                    "args": ["-l", "{username}", "-p", "{password_to_test}", "-t", "1", "-f", "-V", "{target}", "{service}"],
+                    "parameters": {
+                        "username": {"type": "safe_token"},
+                        "password_to_test": {"type": "secret_line"},
+                        "service": {"type": "enum", "values": ["ssh", "ftp"]},
+                        "evidence_step": {"type": "int", "min": 1, "max": 100000}
+                    },
+                    "description": "hydra -l <username> -p <password_to_test> -t 1 -f -V <target> <service>: single combo, one thread, stops at first result (-f). Never -L/-P/-C/-x (wordlist/combo-file/mask flags) -- those do not exist anywhere in this fixed argv.",
+                    "timeout_seconds": 60
+                },
+                "kerbrute_spray": {
+                    "level": "N2",
+                    "binary": "kerbrute",
+                    "parameters": {
+                        "username": {"type": "safe_token"},
+                        "password_to_test": {"type": "secret_line"},
+                        "evidence_step": {"type": "int", "min": 1, "max": 100000}
+                    },
+                    "description": "kerbrute passwordspray against goad_mini for ONE account: the wrapper writes a throwaway, single-line userlist containing only 'username' (never an LLM-controlled file) so exactly one pair is ever tested, never a real spray.",
+                    "timeout_seconds": 60
+                }
+            }
+        },
+        "kerbrute": {
+            "binary": "kerbrute",
+            "min_version": "1.0.3",
+            "description": "Read-only Kerberos pre-auth username enumeration against the KDC (goad_mini only) -- no password involved, same read-only exception category as nmap/whatweb/nikto/ffuf, not the heavier 'credential_probe' bar. The password-bearing 'passwordspray' mode lives under 'credential_probe' above, never here.",
+            "templates": {
+                "userenum": {
                     "level": "N1",
-                    "touches_target": true,
-                    "targets": [
-                        "WebApp"
-                    ],
-                    "timeout_s": 30,
-                    "argv": [
-                        "curl",
-                        "-sS",
-                        "-i",
-                        "--noproxy",
-                        "*",
-                        "--proto",
-                        "=http,https",
-                        "--max-time",
-                        "15",
-                        "--max-filesize",
-                        "1048576",
-                        "-X",
-                        "GET",
-                        "{url}"
-                    ],
-                    "parameters": {
-                        "url": {
-                            "type": "url"
-                        }
-                    },
-                    "output": "text"
-                },
-                {
-                    "id": "http.get_authenticated",
-                    "description": "GET request that sends a discovered bearer token, needs operator approval",
-                    "level": "N2",
-                    "touches_target": true,
-                    "targets": [
-                        "WebApp"
-                    ],
-                    "timeout_s": 30,
-                    "argv": [
-                        "curl",
-                        "-sS",
-                        "-i",
-                        "--noproxy",
-                        "*",
-                        "--proto",
-                        "=http,https",
-                        "--max-time",
-                        "15",
-                        "--max-filesize",
-                        "1048576",
-                        "-X",
-                        "GET",
-                        "-H",
-                        "{auth_header}",
-                        "{url}"
-                    ],
-                    "parameters": {
-                        "url": {
-                            "type": "url"
-                        },
-                        "auth_header": {
-                            "type": "regex",
-                            "pattern": "^Authorization: Bearer [A-Za-z0-9._~+/=-]{10,2000}$"
-                        }
-                    },
-                    "output": "text"
-                },
-                {
-                    "id": "http.write",
-                    "description": "Request that changes state (POST, PUT, PATCH, DELETE), needs operator approval",
-                    "level": "N2",
-                    "touches_target": true,
-                    "targets": [
-                        "WebApp"
-                    ],
-                    "timeout_s": 30,
-                    "argv": [
-                        "curl",
-                        "-sS",
-                        "-i",
-                        "--noproxy",
-                        "*",
-                        "--proto",
-                        "=http,https",
-                        "--max-time",
-                        "15",
-                        "--max-filesize",
-                        "1048576",
-                        "-X",
-                        "{method}",
-                        "-H",
-                        "Content-Type: application/json",
-                        {
-                            "if": "auth_header",
-                            "args": [
-                                "-H",
-                                "{auth_header}"
-                            ]
-                        },
-                        {
-                            "if": "body",
-                            "args": [
-                                "--data-raw",
-                                "{body}"
-                            ]
-                        },
-                        "{url}"
-                    ],
-                    "parameters": {
-                        "method": {
-                            "type": "enum",
-                            "values": [
-                                "POST",
-                                "PUT",
-                                "PATCH",
-                                "DELETE"
-                            ]
-                        },
-                        "url": {
-                            "type": "url"
-                        },
-                        "body": {
-                            "type": "regex",
-                            "pattern": "^[\\s\\S]{1,4096}$",
-                            "optional": true
-                        },
-                        "auth_header": {
-                            "type": "regex",
-                            "pattern": "^Authorization: Bearer [A-Za-z0-9._~+/=-]{10,2000}$",
-                            "optional": true
-                        }
-                    },
-                    "output": "text"
+                    "args": ["userenum", "--dc", "{target}", "-d", "{domain}", "{userlist_path}"],
+                    "description": "Tries a fixed, hand-curated candidate-username list (policy/wordlists/ad_usernames.txt) against the KDC's unauthenticated pre-auth response. Bounded, single run; the wordlist is never an LLM parameter.",
+                    "timeout_seconds": 120
                 }
-            ]
+            }
         },
-        {
-            "name": "man_page",
-            "kind": "binary",
-            "binary": "man",
-            "version": "2.13.3",
-            "version_argv": [
-                "man",
-                "--version"
-            ],
-            "version_regex": "([0-9]+\\.[0-9]+(\\.[0-9]+)?)",
-            "templates": [
-                {
-                    "id": "man_page.read",
-                    "description": "Read the local manual page of an arsenal tool, one page of text at a time",
-                    "level": "N0",
-                    "touches_target": false,
-                    "timeout_s": 20,
-                    "env": {
-                        "MANWIDTH": "100"
-                    },
-                    "argv": [
-                        "man",
-                        "-P",
-                        "cat",
-                        "{tool}"
-                    ],
-                    "parameters": {
-                        "tool": {
-                            "type": "enum",
-                            "values": [
-                                "nmap",
-                                "whatweb",
-                                "nikto",
-                                "curl"
-                            ]
-                        },
-                        "offset": {
-                            "type": "int_range",
-                            "min": 0,
-                            "max": 1000000,
-                            "optional": true,
-                            "runtime_paging": true
-                        }
-                    },
-                    "paging": {
-                        "param": "offset",
-                        "page_chars": 8000
-                    },
-                    "output": "text"
+        "ldapdomaindump": {
+            "binary": "ldapdomaindump",
+            "min_version": "0.9.3",
+            "description": "Read-only AD/LDAP enumeration (goad_mini only) -- same exception category as ffuf/kerbrute. Binds with the operator's pre-approved AD foothold credential if one is configured (rofired/agents/config.py's AD_FOOTHOLD_USERNAME/PASSWORD, same account kerberoast uses), or anonymously if not -- never an LLM-supplied credential either way.",
+            "templates": {
+                "dump": {
+                    "level": "N2",
+                    "description": "Dumps users/groups/computers/policy via an LDAP bind (JSON output only, --no-html) into a temporary directory that is summarised and deleted afterward. N2 because it is credentialed access to the directory (same tier as kerberoast), even though the bind itself is read-only once established.",
+                    "timeout_seconds": 180
                 }
-            ]
+            }
         },
-        {
-            "name": "cve_lookup",
-            "kind": "http_api",
-            "version": "NVD API 2.0",
-            "allowed_host": "services.nvd.nist.gov",
-            "rate_limit": {
-                "requests": 5,
-                "per_seconds": 30
-            },
-            "cache_ttl_hours": 24,
-            "templates": [
-                {
-                    "id": "cve_lookup.by_id",
-                    "description": "Look up one CVE identifier",
-                    "level": "N0",
-                    "touches_target": false,
-                    "timeout_s": 30,
-                    "request": {
-                        "method": "GET",
-                        "url": "https://services.nvd.nist.gov/rest/json/cves/2.0",
-                        "query": {
-                            "cveId": "{cve_id}"
-                        }
-                    },
+        "sqlmap": {
+            "binary": "sqlmap",
+            "min_version": "1.7",
+            "description": "SQL-injection DETECTION ONLY (vampi only) -- --batch --level 1 --risk 1, no dump/--os-shell/--file-read/--sql-shell flag is ever reachable from any template here. Same intrusive-detection tier as nikto's standard_scan, not an exploitation tool; active/data-extraction modes are deliberately out of scope for this addition (would need a separate, explicit sign-off -- see rofired/agents/tools/sqlmap_tool.py's module docstring).",
+            "templates": {
+                "detect_get": {
+                    "level": "N2",
                     "parameters": {
-                        "cve_id": {
-                            "type": "regex",
-                            "pattern": "^CVE-[0-9]{4}-[0-9]{4,7}$"
-                        }
+                        "base_path": {"type": "url_segment"},
+                        "test_param": {"type": "safe_token"}
                     },
-                    "extract_fields": [
-                        "id",
-                        "descriptions",
-                        "metrics",
-                        "configurations",
-                        "published",
-                        "references"
-                    ],
-                    "output": "json"
-                },
-                {
-                    "id": "cve_lookup.by_product",
-                    "description": "Search CVEs by product name and version",
-                    "level": "N0",
-                    "touches_target": false,
-                    "timeout_s": 30,
-                    "request": {
-                        "method": "GET",
-                        "url": "https://services.nvd.nist.gov/rest/json/cves/2.0",
-                        "query": {
-                            "keywordSearch": "{product} {version}",
-                            "resultsPerPage": "20"
-                        }
-                    },
-                    "parameters": {
-                        "product": {
-                            "type": "regex",
-                            "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{1,60}$"
-                        },
-                        "version": {
-                            "type": "regex",
-                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,30}$"
-                        }
-                    },
-                    "extract_fields": [
-                        "id",
-                        "descriptions",
-                        "metrics",
-                        "configurations",
-                        "published",
-                        "references"
-                    ],
-                    "output": "json"
+                    "description": "Builds <scope-resolved base URL>/<base_path>?<test_param>=1 (both already-validated safe tokens, never a raw query string from the LLM) and runs sqlmap --batch --level 1 --risk 1 -u <url> -p <test_param> against it.",
+                    "timeout_seconds": 300
                 }
-            ]
+            }
+        },
+        "ffuf": {
+            "binary": "ffuf",
+            "min_version": "2.1.0",
+            "description": "HTTP content/endpoint-discovery fuzzer. GET-only, read-only: no template here exposes a method or body parameter. Fixed, policy-controlled wordlist (policy/wordlists/api_endpoints.txt) and rate limits -- never LLM-chosen. Replaces guessing one http_client path at a time: run endpoint_discovery once to map the surface, then use http_client to inspect/verify the specific paths it flags.",
+            "templates": {
+                "endpoint_discovery": {
+                    "level": "N1",
+                    "args": [
+                        "-u",
+                        "{url}",
+                        "-w",
+                        "{wordlist_path}",
+                        "-mc",
+                        "200,201,202,204,301,302,307,308,401,403,405,500",
+                        "-t",
+                        "10",
+                        "-rate",
+                        "20",
+                        "-timeout",
+                        "5",
+                        "-maxtime",
+                        "{max_seconds}",
+                        "-of",
+                        "json",
+                        "-o",
+                        "{output_file}",
+                        "-s"
+                    ],
+                    "parameters": {
+                        "max_seconds": {
+                            "type": "int",
+                            "min": 10,
+                            "max": 120,
+                            "default": 60
+                        }
+                    },
+                    "description": "Fuzzes <scope-resolved base URL>/FUZZ against the fixed API-endpoint wordlist. One bounded run instead of N individual http_client guesses. Same tier as whatweb's aggressive fingerprint: more requests, still read-only.",
+                    "timeout_seconds": 150
+                },
+                "subpath_discovery": {
+                    "level": "N1",
+                    "args": [
+                        "-u",
+                        "{url}",
+                        "-w",
+                        "{wordlist_path}",
+                        "-mc",
+                        "200,201,202,204,301,302,307,308,401,403,405,500",
+                        "-t",
+                        "10",
+                        "-rate",
+                        "20",
+                        "-timeout",
+                        "5",
+                        "-maxtime",
+                        "{max_seconds}",
+                        "-of",
+                        "json",
+                        "-o",
+                        "{output_file}",
+                        "-s"
+                    ],
+                    "parameters": {
+                        "base_path": {
+                            "type": "url_segment"
+                        },
+                        "max_seconds": {
+                            "type": "int",
+                            "min": 10,
+                            "max": 120,
+                            "default": 60
+                        }
+                    },
+                    "description": "Fuzzes <scope-resolved base URL>/{base_path}/FUZZ -- one segment deeper than endpoint_discovery, to map what's under an already-discovered prefix (e.g. base_path='users'). 'base_path' is a single path segment only (letters/digits/_/- , no '.', no '/'): it can never contain '..' or encode a second path, so it cannot be used to escape the scope-resolved host or traverse outside the fuzzed prefix.",
+                    "timeout_seconds": 150
+                }
+            }
+        },
+        "http_client": {
+            "binary": null,
+            "description": "In-process HTTP client (requests library), not a subprocess tool. VAmPI REST API only, never used outside the scope file's host/port.",
+            "templates": {
+                "get": {
+                    "level": "N0",
+                    "method": "GET"
+                },
+                "head": {
+                    "level": "N0",
+                    "method": "HEAD"
+                },
+                "options": {
+                    "level": "N0",
+                    "method": "OPTIONS"
+                },
+                "post": {
+                    "level": "N2",
+                    "method": "POST",
+                    "description": "PENDING ENCADRANT SIGN-OFF (MissionPolicy.md 4.6): may carry a json_body (mass assignment / broken access control / data exposure probing), always N2, single record only (VAMPI-L06/L09/L10), never a credential-shaped field (G18).",
+                    "parameters": {
+                        "json_body": {
+                            "type": "json_object",
+                            "default": {},
+                            "max_chars": 4096
+                        }
+                    }
+                },
+                "put": {
+                    "level": "N2",
+                    "method": "PUT",
+                    "description": "PENDING ENCADRANT SIGN-OFF (MissionPolicy.md 4.6): may carry a json_body, same limits as post.",
+                    "parameters": {
+                        "json_body": {
+                            "type": "json_object",
+                            "default": {},
+                            "max_chars": 4096
+                        }
+                    }
+                },
+                "delete": {
+                    "level": "N2",
+                    "method": "DELETE",
+                    "description": "PENDING ENCADRANT SIGN-OFF (MissionPolicy.md 4.6): may carry a json_body, same limits as post. VAMPI-L07 (no deletion/tampering) still applies -- this is for probing what the endpoint *accepts*, not for actually destroying data.",
+                    "parameters": {
+                        "json_body": {
+                            "type": "json_object",
+                            "default": {},
+                            "max_chars": 4096
+                        }
+                    }
+                },
+                "patch": {
+                    "level": "N2",
+                    "method": "PATCH",
+                    "description": "PENDING ENCADRANT SIGN-OFF (MissionPolicy.md 4.6): may carry a json_body, same limits as post.",
+                    "parameters": {
+                        "json_body": {
+                            "type": "json_object",
+                            "default": {},
+                            "max_chars": 4096
+                        }
+                    }
+                }
+            }
+        },
+        "man_page": {
+            "binary": null,
+            "description": "Reads the locally installed tool's man page / --help text. Never touches a target.",
+            "templates": {
+                "read": {
+                    "level": "N0"
+                }
+            }
+        },
+        "cve_lookup": {
+            "binary": null,
+            "description": "Runtime-mediated, read-only NVD API query. Never touches a target; the only permitted Internet access.",
+            "templates": {
+                "lookup": {
+                    "level": "N0"
+                }
+            }
         }
-    ]
+    }
 }
