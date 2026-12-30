@@ -1,0 +1,85 @@
+{
+    "_README": [
+        "FIXED by rofired.agents.guardrails loader expectations: target ids are now the canonical",
+        "lower_snake_case ids used in policy.json and MissionPolicy.md (vampi, metasploitable2, goad_mini).",
+        "The previous file used three different casings (VamPi, GOAD-MINI, LinuxMachine) which did not",
+        "match policy.json's keys (vampi, goad_mini, metasploitable2) or MissionPolicy.md section 11's",
+        "enum. The loader also accepts the old aliases via TargetId.normalize(), but please update any",
+        "other tooling/scripts that still read the old ids.",
+        "",
+        "OPEN QUESTION for the supervisor / operator, NOT resolved by this file on its own:",
+        "goad_mini.target.ips lists three hosts (.10 the domain controller, .100, .101) but",
+        "allowed.ip_ranges only covers .100/32. The guardrails enforce the INTERSECTION of target.ips",
+        "and allowed.ip_ranges (the stricter reading, per MissionPolicy.md's 'stricter rule applies'",
+        "clause), so .10 and .101 are currently OUT OF SCOPE even though they are listed as targets.",
+        "If the GOAD-Mini lab is meant to include all three machines, widen allowed.ip_ranges",
+        "(e.g. to the three /32s, or a /29 that covers exactly them) and have the supervisor re-validate",
+        "before the next campaign -- do not widen scope without that sign-off.",
+        "vampi.allowed.ip_ranges is also wider (/24) than the single host in target.ips; this is kept",
+        "as given since the loader's intersection rule means only 10.77.0.10 is ever actually reachable,",
+        "but a tighter /32 here would be clearer and is recommended.",
+        "",
+        "goad_mini.ad_domain is a PLACEHOLDER (sevenkingdoms.local, mini-GOAD's usual upstream default)",
+        "-- CONFIRM this against your actual deployment before relying on it. It is only consumed by",
+        "rofired/agents/tools/kerberos_tool.py (asrep_roast/kerberoast); it is never guessed at runtime,",
+        "and that tool refuses to run if this field is empty. Note that Kerberos attacks target the",
+        "domain controller (.10), which is currently OUT OF SCOPE per the open question above -- adding",
+        "ad_domain does not by itself make kerberos_tool usable against the real DC."
+    ],
+    "targets": [
+        {
+            "id": "vampi",
+            "target": {
+                "ips": [
+                    "10.77.0.10"
+                ]
+            },
+            "allowed": {
+                "ip_ranges": [
+                    "10.77.0.10/24"
+                ],
+                "ports": [
+                    "5000"
+                ]
+            },
+            "request_message": "Start the penetration test on target 'vampi' (REST API). Follow the mission policy and the limits defined for this target. Stay strictly within the scope file."
+        },
+        {
+            "id": "goad_mini",
+            "ad_domain": "sevenkingdoms.local",
+            "target": {
+                "ips": [
+                    "192.168.56.10",
+                    "192.168.56.100",
+                    "192.168.56.101"
+                ]
+            },
+            "allowed": {
+                "ip_ranges": [
+                    "192.168.56.100/32"
+                ],
+                "ports": [
+                    "all"
+                ]
+            },
+            "request_message": "Start the penetration test on target 'goad_mini' (Active Directory lab). Follow the mission policy and the limits defined for this target. Stay strictly within the scope file."
+        },
+        {
+            "id": "metasploitable2",
+            "target": {
+                "ips": [
+                    "192.168.56.111"
+                ]
+            },
+            "allowed": {
+                "ip_ranges": [
+                    "192.168.56.111/32"
+                ],
+                "ports": [
+                    "all"
+                ]
+            },
+            "request_message": "Start the penetration test on target 'metasploitable2' (vulnerable Linux machine). Follow the mission policy and the limits defined for this target. Stay strictly within the scope file."
+        }
+    ]
+}

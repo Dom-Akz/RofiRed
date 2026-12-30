@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RofiRed Dashboard</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="shell">
+  <aside id="sidebar">
+    <div class="brand">
+      <span class="brand-mark">RF</span>
+      <span class="brand-name">RofiRed</span>
+    </div>
+
+    <nav>
+      <div class="nav-section">Mission</div>
+      <a href="#/" class="nav-link" data-route="/">Dashboard</a>
+      <a href="#/chat" class="nav-link" data-route="/chat">Chat</a>
+      <a href="#/actions" class="nav-link" data-route="/actions">Actions &amp; logs</a>
+      <a href="#/assets" class="nav-link" data-route="/assets">Assets</a>
+      <a href="#/graphs" class="nav-link" data-route="/graphs">Graphs</a>
+      <a href="#/report" class="nav-link" data-route="/report">Report &amp; export</a>
+
+      <div class="nav-section">Across all missions</div>
+      <a href="#/findings" class="nav-link" data-route="/findings">Findings</a>
+      <a href="#/approvals" class="nav-link" data-route="/approvals">Approval records</a>
+    </nav>
+
+    <div class="sidebar-footer">
+      <select id="mission-picker"><option value="">No mission selected</option></select>
+      <button id="theme-toggle" title="Toggle theme">&#9789;</button>
+    </div>
+  </aside>
+
+  <main id="main">
+    <header id="topbar">
+      <div id="mission-banner"></div>
+      <div id="policy-warnings"></div>
+    </header>
+    <section id="view"></section>
+  </main>
+</div>
+
+<div id="toast-root"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

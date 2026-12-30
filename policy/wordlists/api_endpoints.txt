@@ -1,0 +1,82 @@
+# RofiRed -- ffuf endpoint-discovery wordlist (policy/arsenal.json "ffuf").
+#
+# Fixed by policy, never an LLM parameter: rofired/agents/tools/ffuf_tool.py
+# always points ffuf's -w flag at this exact file (via
+# rofired/agents/config.py's FFUF_WORDLIST_PATH). The LLM chooses a
+# template and, for subpath_discovery, one already-discovered path segment
+# -- it never chooses, uploads or points ffuf at any other wordlist.
+#
+# Content: common REST/web-API path fragments only -- the same kind of
+# "known names worth trying" list nikto and whatweb already carry built
+# into their own signature databases, not exploit payloads. Lines are
+# plain path segments (ffuf substitutes the literal FUZZ keyword in -u
+# with each line in turn; a line may contain '/' for a multi-segment
+# guess such as "users/v1/login").
+#
+# Not integrity-manifest-tracked (integrity/policy.manifest.json only
+# tracks the four files that encode authorisation decisions themselves --
+# MissionPolicy.md/policy.json/scope.json/arsenal.json); this is scan
+# *content*, the same category as nikto's bundled signatures or nmap's NSE
+# script bodies, neither of which is tracked there either. Extend it with
+# the supervisor's sign-off like any other arsenal change (arsenal.json's
+# own _README).
+#
+# -- Blank lines and lines starting with '#' are comments for humans only;
+#    ffuf is given this file as-is, so keep it to genuine candidate paths.
+
+# VAmPI's own documented endpoints (ch.pdf / VAmPI's own README)
+users
+users/v1
+users/v1/login
+users/v1/register
+users/v1/_debug
+books
+books/v1
+createdb
+
+# Generic REST/API conventions worth trying against any small API
+api
+api/v1
+api/v2
+v1
+v2
+login
+logout
+register
+token
+tokens
+refresh
+auth
+authenticate
+me
+profile
+account
+accounts
+user
+admin
+
+# Health / ops endpoints
+health
+healthz
+status
+ping
+version
+info
+metrics
+
+# API documentation / schema endpoints (often left exposed)
+swagger
+swagger.json
+swagger.yaml
+openapi.json
+openapi.yaml
+api-docs
+docs
+redoc
+graphql
+
+# Misc. common surface
+config
+debug
+backup
+test

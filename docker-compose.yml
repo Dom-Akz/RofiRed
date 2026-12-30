@@ -1,0 +1,91 @@
+# Two services: a containerized Ollama (convenient default) and the agent
+# itself. They talk to each other over the compose bridge network by name
+# ("ollama"), which is all you need for vampi/metasploitable2 if those VMs
+# are reachable from wherever Docker's bridge network can route.
+#
+# GOAD-Mini and most real lab setups put the targets on your hypervisor's
+# host-only/internal network instead -- reachable from your host machine,
+# but NOT from a container on the default bridge network. For that case,
+# see the commented-out `network_mode: host` line below (Linux hosts only:
+# host networking isn't properly supported on Docker Desktop for Mac/Windows).
+# If you switch rofired to host networking, also run Ollama natively on the
+# host (not this ollama service) and set ROFIRED_OLLAMA_HOST=http://localhost:11434.
+#
+# Usage:
+#   docker compose up -d ollama                     # start Ollama first
+#   docker compose run --rm rofired --targets vampi --operator soufiane
+#   docker compose run --rm rofired --targets goad_mini metasploitable2 --operator ferdaousse
+#   docker compose up rofired-dashboard              # dashboard at http://localhost:8000
+#
+# `rofired` (the CLI) and `rofired-dashboard` build from the same image and
+# share the same database (./data), so missions started from one show up
+# in the other -- e.g. start a mission from the dashboard, or start one
+# with the CLI and watch/approve it from the dashboard's Chat tab instead
+# of this terminal.
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama_models:/root/.ollama
+    # Uncomment if the host has an NVIDIA GPU + the container toolkit installed:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  rofired:
+    build:
+      context: .
+      args:
+        WITH_IMPACKET:
+          "true" # set "false" to leave kerberos_tool.py's
+          # binaries out of the image entirely until
+          # the encadrant signs off (README_AGENTS.md)
+    depends_on:
+      - ollama
+    environment:
+      ROFIRED_OLLAMA_HOST: http://ollama:11434
+      ROFIRED_OLLAMA_MODEL: qwen3:8b
+      ROFIRED_LLM_NUM_CTX: "16384"
+      # Only set these if the encadrant has signed off on kerberoast specifically:
+      # ROFIRED_AD_FOOTHOLD_USERNAME: ""
+      # ROFIRED_AD_FOOTHOLD_PASSWORD: ""
+    volumes:
+      - ./data:/app/data
+      - ./policy:/app/policy
+      - ./integrity:/app/integrity
+    stdin_open: true # needed for N2 approval prompts (approve/refuse/modify/stop)
+    tty: true
+    # network_mode: host
+    command: ["--targets", "vampi", "--operator", "operator"]
+
+  rofired-dashboard:
+    build:
+      context: .
+      args:
+        WITH_IMPACKET: "true"
+    depends_on:
+      - ollama
+    environment:
+      ROFIRED_OLLAMA_HOST: http://ollama:11434
+      ROFIRED_OLLAMA_MODEL: qwen3:8b
+      ROFIRED_LLM_NUM_CTX: "16384"
+      # ROFIRED_AD_FOOTHOLD_USERNAME: ""
+      # ROFIRED_AD_FOOTHOLD_PASSWORD: ""
+    volumes:
+      - ./data:/app/data
+      - ./policy:/app/policy
+      - ./integrity:/app/integrity
+    ports:
+      - "8000:8000"
+    # network_mode: host   # see the note above the `rofired` service; if you
+    # use this, also drop `ports:` above (host
+    # networking publishes 8000 directly)
+    command: ["serve"]
+
+volumes:
+  ollama_models:

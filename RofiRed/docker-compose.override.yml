@@ -1,0 +1,22 @@
+# Local override: use a native, already-running Ollama instead of the
+# containerized `ollama` service in docker-compose.yml.
+#
+# Compose merges this file automatically whenever you run `docker compose ...`
+# from this directory -- no extra flag needed. Delete this file (or rename it)
+# to go back to the containerized-Ollama default.
+#
+# network_mode: host is Linux-only (not properly supported by Docker Desktop
+# on Mac/Windows). If you're on Mac/Windows, delete this file instead and just
+# pass -e ROFIRED_OLLAMA_HOST=http://host.docker.internal:11434 on the command
+# line -- the default bridge network can already reach the host that way, no
+# network_mode override required.
+services:
+  rofired:
+    network_mode: host
+    environment:
+      ROFIRED_OLLAMA_HOST: http://localhost:11434
+
+  rofired-dashboard:
+    network_mode: host
+    environment:
+      ROFIRED_OLLAMA_HOST: http://localhost:11434

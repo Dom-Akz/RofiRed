@@ -1,34 +1,53 @@
+"""Loads policy/scope.json, policy/policy.json and policy/arsenal.json into
+structured, validated objects.
+
+This module is deliberately the only place in the codebase that parses
+those three files. Everything downstream (guardrails, tool wrappers,
+reporting) asks *this* module "is this host/port in scope?" or "what level
+is this tool+template?" rather than re-reading JSON itself, so a scope fix
+only ever has to happen in one place.
+"""
 from __future__ import annotations
 
 import ipaddress
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Union
+from typing import Optional, Union
 
 from rofired.agents import config
 from rofired.agents.schemas import AuthLevel, TargetId
-
-
-# Loads policy/scope.json, policy/policy.json and policy/arsenal.json into structured, validated objects.
-
 
 IPNetOrAddr = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
 
 
 class PolicyLoadError(RuntimeError):
-    pass
+    """Raised when a policy file is missing, malformed, or internally
+    inconsistent in a way that cannot be safely resolved (as opposed to
+    the discrepancies this loader resolves conservatively and just warns
+    about, e.g. ScopeConfig.warnings)."""
 
 
+# --------------------------------------------------------------------------- #
 # scope.json
-
+# --------------------------------------------------------------------------- #
 
 @dataclass(frozen=True)
 class ScopeTarget:
     target_id: TargetId
+    # The *effective* allowed hosts: the intersection of the target's own
+    # listed ips and the allowed ip_ranges, which is the stricter of the two
+    # readings (MissionPolicy.md: "the stricter rule applies"). A host must
+    # appear here, exactly, to ever be touched.
     allowed_hosts: frozenset[str]
+    # Ports listed in scope.json. The literal string "all" means no port
+    # restriction for this target (still subject to the arsenal + levels).
     allowed_ports: Union[frozenset[int], str]
     request_message: str
+    # Only meaningful for an Active Directory target (goad_mini). None for
+    # vampi/metasploitable2. kerberos_tool.py refuses to run at all without
+    # this set -- it never guesses a domain name.
+    ad_domain: Optional[str] = None
 
     def host_in_scope(self, host: str) -> bool:
         return host in self.allowed_hosts
@@ -42,6 +61,10 @@ class ScopeTarget:
 @dataclass
 class ScopeConfig:
     targets: dict[TargetId, ScopeTarget]
+    # Non-fatal issues found while loading (e.g. a target.ips entry that
+    # falls outside allowed.ip_ranges and was therefore excluded). Surfaced
+    # so the CLI/report can tell the operator about them instead of silently
+    # narrowing scope.
     warnings: list[str] = field(default_factory=list)
 
     def get(self, target_id: TargetId) -> ScopeTarget:
@@ -102,11 +125,20 @@ def load_scope(path: Path = config.SCOPE_JSON_PATH) -> ScopeConfig:
                 "allowed.ip_ranges, or target.ips was empty)."
             )
 
+        ad_domain = entry.get("ad_domain")
+        if tid == TargetId.GOAD_MINI and not ad_domain:
+            warnings.append(
+                "goad_mini: no 'ad_domain' set in scope.json -- any Kerberos-based "
+                "tool (asrep_roast/kerberoast) will refuse to run until the lab's "
+                "real AD domain name is confirmed and added."
+            )
+
         targets[tid] = ScopeTarget(
             target_id=tid,
             allowed_hosts=frozenset(effective),
             allowed_ports=_parse_ports(entry.get("allowed", {}).get("ports", [])),
             request_message=entry.get("request_message", ""),
+            ad_domain=ad_domain,
         )
 
     missing = set(TargetId) - set(targets)
@@ -120,8 +152,9 @@ def load_scope(path: Path = config.SCOPE_JSON_PATH) -> ScopeConfig:
     return ScopeConfig(targets=targets, warnings=warnings)
 
 
+# --------------------------------------------------------------------------- #
 # policy.json
-
+# --------------------------------------------------------------------------- #
 
 @dataclass
 class PolicyConfig:
@@ -153,8 +186,9 @@ def load_policy(path: Path = config.POLICY_JSON_PATH) -> PolicyConfig:
     return PolicyConfig(raw=raw, version=raw.get("version", "unknown"))
 
 
+# --------------------------------------------------------------------------- #
 # arsenal.json
-
+# --------------------------------------------------------------------------- #
 
 @dataclass(frozen=True)
 class ArsenalTemplate:
@@ -166,6 +200,10 @@ class ArsenalTemplate:
     parameters: dict = field(default_factory=dict)
     timeout_seconds: int = 120
     description: str = ""
+    # Per-template override of the tool's binary (e.g. "kerberos" has one
+    # arsenal entry but two different Impacket scripts, one per template).
+    # Falls back to ArsenalEntry.binary when not set.
+    binary: str | None = None
 
 
 @dataclass(frozen=True)
@@ -219,6 +257,7 @@ def load_arsenal(path: Path = config.ARSENAL_JSON_PATH) -> ArsenalConfig:
                 parameters=tmpl_def.get("parameters", {}),
                 timeout_seconds=int(tmpl_def.get("timeout_seconds", 120)),
                 description=tmpl_def.get("description", ""),
+                binary=tmpl_def.get("binary"),
             )
         tools[tool_name] = ArsenalEntry(
             tool=tool_name,
@@ -230,8 +269,9 @@ def load_arsenal(path: Path = config.ARSENAL_JSON_PATH) -> ArsenalConfig:
     return ArsenalConfig(raw=raw, tools=tools)
 
 
+# --------------------------------------------------------------------------- #
 # Convenience: load everything at once
-
+# --------------------------------------------------------------------------- #
 
 @dataclass
 class LoadedPolicy:

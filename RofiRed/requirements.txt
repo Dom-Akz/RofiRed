@@ -1,0 +1,26 @@
+pydantic>=2.6
+langgraph>=0.2
+requests>=2.31
+pytest>=8.0
+
+# --- dashboard / server (rofired/server, rofired/dashboard) ------------------
+fastapi>=0.110
+uvicorn>=0.29
+httpx>=0.27          # only needed for FastAPI's TestClient (test/test_server.py)
+
+# --- read-only AD/LDAP enumeration (rofired/agents/tools/ldapdomaindump_tool.py) --
+# Same category as ffuf: read-only, needs the encadrant's sign-off before a
+# real campaign like every arsenal entry, but not the heavier "non-read-only"
+# bar kerberos/foothold/credential_probe/hashcat need -- so, like ffuf,
+# installed unconditionally rather than gated behind a Dockerfile build arg.
+# Pulls in python-ldap3 as its own dependency.
+ldapdomaindump>=0.9.3
+
+# NOTE: paramiko (rofired/agents/tools/foothold_tool.py) is deliberately NOT
+# listed here -- it is pip-installed in the Dockerfile behind the gated
+# ARG WITH_OFFENSIVE_EXTRAS, same posture as impacket/ARG WITH_IMPACKET,
+# since it powers the single most sensitive addition in this round (real
+# remote code execution on a target, over an operator-approved credential).
+# `pip install paramiko` yourself for local (non-Docker) runs if you intend
+# to exercise foothold_tool.py's real SSH path rather than its monkeypatched
+# unit tests.

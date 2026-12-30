@@ -1,6 +1,7 @@
 import hashlib
 import json
 import sqlite3
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -29,6 +30,14 @@ class Store:
         self.con.execute("PRAGMA synchronous=FULL")
         self.con.execute("PRAGMA foreign_keys=ON")
         self.con.executescript(SCHEMA.read_text(encoding="utf-8"))
+        # schema.sql's CREATE TABLE IF NOT EXISTS is a no-op against a
+        # pre-existing data/*.db from before stop_requested was added, so
+        # it's added here too, idempotently, for a DB file created by an
+        # older version of this schema.
+        try:
+            self.con.execute("ALTER TABLE missions ADD COLUMN stop_requested INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass  # column already exists
 
     def close(self):
         self.con.close()
@@ -233,6 +242,18 @@ class Store:
     def decide(
         self, approval_id, decision, operator, comment=None, modified_parameters=None
     ):
+        """Records a human decision on a pending approval. Deliberately NOT
+        idempotent: schema.sql's approvals_decision_final trigger makes a
+        second decide() on an already-decided approval_id a hard
+        sqlite3.IntegrityError (the audit log is append-only/tamper-evident
+        by design -- test_human_refusal_is_logged_and_final relies on
+        exactly this). A caller that might legitimately race with another
+        writer for the same approval_id -- e.g. graph.py's
+        resume_after_approval(), when a CLI-run mission's operator could
+        have answered from the dashboard instead of the terminal -- checks
+        get_approval() first and only calls decide() if nobody already has;
+        that check belongs at the call site, not here, so this method keeps
+        its original one-writer contract."""
         if decision == "modified" and modified_parameters is None:
             raise ValueError("modified decision needs modified_parameters")
         with self.con:
@@ -281,6 +302,48 @@ class Store:
                 aid,
             )
             return new_status
+
+    def get_approval(self, approval_id: int) -> dict | None:
+        """Single-row lookup by id, independent of list_approvals' paging --
+        used to poll whether one specific approval has been decided yet
+        (cli.py's _wait_for_decision, and app.py's dashboard-side fallback
+        for a mission this server process isn't tracking in memory)."""
+        row = self.con.execute(
+            "SELECT approvals.*, actions.mission_id AS mission_id FROM approvals"
+            " JOIN actions ON actions.id = approvals.action_id WHERE approvals.id=?",
+            (approval_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        d = dict(row)
+        for key in ("original_parameters", "modified_parameters"):
+            if d.get(key):
+                d[key] = json.loads(d[key])
+        return d
+
+    def request_stop(self, mission_id: int) -> bool:
+        """Cross-process emergency stop: flips a DB flag a mission running
+        in another OS process (the CLI, not the dashboard) can poll for,
+        since there is no in-memory GuardrailEngine the dashboard process
+        could reach directly in that case. Returns False if the mission
+        isn't running (already ended), so the caller can tell the operator
+        there was nothing to stop."""
+        with self.con:
+            row = self.con.execute(
+                "SELECT status FROM missions WHERE id=?", (mission_id,)
+            ).fetchone()
+            if row is None or row["status"] != "running":
+                return False
+            self.con.execute(
+                "UPDATE missions SET stop_requested=1 WHERE id=?", (mission_id,)
+            )
+            return True
+
+    def stop_requested(self, mission_id: int) -> bool:
+        row = self.con.execute(
+            "SELECT stop_requested FROM missions WHERE id=?", (mission_id,)
+        ).fetchone()
+        return bool(row and row["stop_requested"])
 
     def record_execution(
         self,
@@ -495,3 +558,189 @@ class Store:
         return self.con.execute(
             "SELECT mission_id FROM actions WHERE id=?", (action_id,)
         ).fetchone()["mission_id"]
+
+    # ------------------------------------------------------------------- #
+    # Read-only queries (rofired/server/app.py's dashboard). Nothing below
+    # this point writes to the database; every method returns plain
+    # dicts/lists with JSON text columns already decoded, so the server can
+    # hand them straight to FastAPI's JSON encoder without this module's
+    # own storage format (sort_keys/compact JSON, see `dumps` above)
+    # leaking into the API as opaque strings.
+    # ------------------------------------------------------------------- #
+
+    def list_missions(self) -> list[dict]:
+        rows = self.con.execute("SELECT * FROM missions ORDER BY id DESC").fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["policy_hashes"] = json.loads(d["policy_hashes"])
+            d["arsenal"] = json.loads(d["arsenal"])
+            d["findings_count"] = self.con.execute(
+                "SELECT COUNT(*) AS n FROM findings WHERE mission_id=?", (d["id"],)
+            ).fetchone()["n"]
+            d["actions_count"] = self.con.execute(
+                "SELECT COUNT(*) AS n FROM actions WHERE mission_id=?", (d["id"],)
+            ).fetchone()["n"]
+            d["pending_approvals_count"] = self.con.execute(
+                "SELECT COUNT(*) AS n FROM approvals JOIN actions ON actions.id = approvals.action_id"
+                " WHERE actions.mission_id=? AND approvals.decision IS NULL",
+                (d["id"],),
+            ).fetchone()["n"]
+            out.append(d)
+        return out
+
+    def get_mission(self, mission_id: int) -> dict | None:
+        row = self.con.execute("SELECT * FROM missions WHERE id=?", (mission_id,)).fetchone()
+        if row is None:
+            return None
+        d = dict(row)
+        d["policy_hashes"] = json.loads(d["policy_hashes"])
+        d["arsenal"] = json.loads(d["arsenal"])
+        return d
+
+    def _execution_dict(self, row: sqlite3.Row) -> dict:
+        d = dict(row)
+        d["argv"] = json.loads(d["argv"]) if d["argv"] else []
+        return d
+
+    def list_actions(self, mission_id: int) -> list[dict]:
+        rows = self.con.execute(
+            "SELECT * FROM actions WHERE mission_id=? ORDER BY step", (mission_id,)
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["parameters"] = json.loads(d["parameters"]) if d["parameters"] else {}
+            d["executions"] = [
+                self._execution_dict(e)
+                for e in self.con.execute(
+                    "SELECT * FROM executions WHERE action_id=? ORDER BY id", (d["id"],)
+                ).fetchall()
+            ]
+            out.append(d)
+        return out
+
+    def list_approvals(self, mission_id: int | None = None, status: str | None = None) -> list[dict]:
+        """`status`: "pending" (decision IS NULL), "decided" (decision IS
+        NOT NULL), an exact decision value ("approved"/"refused"/"modified"
+        /"timeout"), or None for all."""
+        query = (
+            "SELECT approvals.*, actions.mission_id AS mission_id, actions.tool AS tool,"
+            " actions.target_id AS target_id, actions.step AS step FROM approvals"
+            " JOIN actions ON actions.id = approvals.action_id"
+        )
+        clauses: list[str] = []
+        params: list = []
+        if mission_id is not None:
+            clauses.append("actions.mission_id = ?")
+            params.append(mission_id)
+        if status == "pending":
+            clauses.append("approvals.decision IS NULL")
+        elif status == "decided":
+            clauses.append("approvals.decision IS NOT NULL")
+        elif status:
+            clauses.append("approvals.decision = ?")
+            params.append(status)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY approvals.id DESC"
+        rows = self.con.execute(query, params).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            for key in ("original_parameters", "modified_parameters"):
+                if d.get(key):
+                    d[key] = json.loads(d[key])
+            out.append(d)
+        return out
+
+    #: (score_threshold, label), checked highest-first. A dashboard-only
+    #: convenience bucketing for display -- not a MissionPolicy.md concept,
+    #: and never used by any guardrail/authorisation decision.
+    _SEVERITY_BUCKETS = ((9.0, "critical"), (7.0, "high"), (4.0, "medium"), (0.0, "low"))
+
+    def _finding_dict(self, row: sqlite3.Row) -> dict:
+        d = dict(row)
+        score = d["cvss_score"]
+        if score is None:
+            # No CVSS score on file (cvss_source='none'): fall back to the
+            # analyst's own confidence rating so the dashboard still has
+            # something to sort/filter on.
+            d["severity"] = {"confirmed": "high", "probable": "medium", "to_verify": "low"}[d["confidence"]]
+        else:
+            d["severity"] = next(label for threshold, label in self._SEVERITY_BUCKETS if score >= threshold)
+        return d
+
+    def list_findings(self, mission_id: int | None = None) -> list[dict]:
+        if mission_id is not None:
+            rows = self.con.execute(
+                "SELECT * FROM findings WHERE mission_id=? ORDER BY id DESC", (mission_id,)
+            ).fetchall()
+        else:
+            rows = self.con.execute("SELECT * FROM findings ORDER BY id DESC").fetchall()
+        return [self._finding_dict(r) for r in rows]
+
+    def list_hosts(self, mission_id: int) -> list[dict]:
+        hosts = self.con.execute(
+            "SELECT * FROM hosts WHERE mission_id=? ORDER BY ip", (mission_id,)
+        ).fetchall()
+        out = []
+        for h in hosts:
+            d = dict(h)
+            d["services"] = [
+                dict(s) for s in self.con.execute(
+                    "SELECT * FROM services WHERE host_id=? ORDER BY port", (h["id"],)
+                ).fetchall()
+            ]
+            out.append(d)
+        return out
+
+    def list_observations(self, mission_id: int) -> list[dict]:
+        rows = self.con.execute(
+            "SELECT * FROM observations WHERE mission_id=? ORDER BY id", (mission_id,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def list_events(self, mission_id: int, after_id: int = 0, limit: int = 500) -> list[dict]:
+        """The full hash-chained audit log (events table), from which the
+        dashboard's Chat/Logs views reconstruct the mission transcript --
+        `after_id` makes this cheap to poll/stream incrementally (see
+        rofired/server/app.py's SSE endpoint)."""
+        rows = self.con.execute(
+            "SELECT * FROM events WHERE mission_id=? AND id>? ORDER BY id LIMIT ?",
+            (mission_id, after_id, limit),
+        ).fetchall()
+        return [dict(r, payload=json.loads(r["payload"])) for r in rows]
+
+    def list_llm_calls(self, mission_id: int) -> list[dict]:
+        rows = self.con.execute(
+            "SELECT * FROM llm_calls WHERE mission_id=? ORDER BY id", (mission_id,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def mission_stats(self, mission_id: int) -> dict:
+        """Aggregates for the dashboard's Graphs tab. Deliberately simple
+        (plain counts, no derived risk scoring) so it stays honest about
+        what actually happened, same spirit as reporting/report_generator.py."""
+        def _counts(query: str) -> dict:
+            return {row[0]: row[1] for row in self.con.execute(query, (mission_id,)).fetchall()}
+
+        return {
+            "actions_by_status": _counts(
+                "SELECT status, COUNT(*) FROM actions WHERE mission_id=? GROUP BY status"
+            ),
+            "actions_by_level": _counts(
+                "SELECT COALESCE(level_assigned, level_proposed, 'n/a'), COUNT(*)"
+                " FROM actions WHERE mission_id=? GROUP BY 1"
+            ),
+            "findings_by_severity": dict(Counter(f["severity"] for f in self.list_findings(mission_id))),
+            "llm_calls_by_validity": _counts(
+                "SELECT CASE WHEN valid THEN 'valid' ELSE 'invalid' END, COUNT(*)"
+                " FROM llm_calls WHERE mission_id=? GROUP BY 1"
+            ),
+            "approvals_by_decision": _counts(
+                "SELECT COALESCE(approvals.decision, 'pending'), COUNT(*) FROM approvals"
+                " JOIN actions ON actions.id = approvals.action_id"
+                " WHERE actions.mission_id=? GROUP BY 1"
+            ),
+        }

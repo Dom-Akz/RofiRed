@@ -1,0 +1,31 @@
+# RofiRed -- kerbrute userenum candidate-username wordlist
+# (policy/arsenal.json "kerbrute").
+#
+# Fixed by policy, never an LLM parameter: rofired/agents/tools/kerbrute_tool.py
+# always points kerbrute's userenum mode at this exact file (via
+# rofired/agents/config.py's KERBRUTE_USERLIST_PATH). The LLM only ever
+# chooses to run the template, never which names it tries.
+#
+# Content: common/default AD account names and naming-convention guesses
+# only (no passwords are ever involved in userenum -- it just checks which
+# of these get a real Kerberos pre-auth response from the KDC, MissionPolicy.md
+# 5.8's read-only "observed, not hunted" posture). Swap in a real list for a
+# bigger lab; set ROFIRED_KERBRUTE_USERLIST to point elsewhere without
+# editing this file.
+administrator
+admin
+guest
+krbtgt
+svc_sql
+svc_web
+svc_backup
+svc_admin
+sql_svc
+backup
+helpdesk
+support
+test
+training
+devops
+jenkins
+root

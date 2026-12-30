@@ -9,7 +9,16 @@ CREATE TABLE IF NOT EXISTS missions (
   ended_at TEXT,
   status TEXT NOT NULL DEFAULT 'running'
     CHECK (status IN ('running','completed','stopped','emergency_stop','failed')),
-  stop_reason TEXT
+  stop_reason TEXT,
+  -- Cross-process emergency stop request (dashboard -> a mission that is
+  -- actually running as `python -m rofired.agents.cli`, in a different OS
+  -- process than the dashboard server, so there's no in-memory flag the
+  -- dashboard can flip directly -- see Store.request_stop/stop_requested
+  -- and cli.py's run_one_target, which polls this column every iteration).
+  -- 0/1 rather than a new 'stopping' status value so existing status-based
+  -- reads/tests are unaffected; the mission's own status still only moves
+  -- to 'emergency_stop' once it actually halts.
+  stop_requested INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS actions (

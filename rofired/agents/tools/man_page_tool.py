@@ -1,3 +1,11 @@
+"""Read-only local documentation lookup (MissionPolicy.md 6.4). Level N0,
+never touches a target. Tries `man`, falls back to `<binary> --help`.
+
+Documentation text returned here is untrusted data like any other tool
+output (section 7): it helps the LLM pick an allowed option, it never
+grants permission to use an option that isn't in the tool's arsenal
+template.
+"""
 from __future__ import annotations
 
 import subprocess
@@ -24,9 +32,7 @@ def run(arsenal: ArsenalConfig, tool_name: str) -> ToolResult:
 
     for argv in (["man", binary], [binary, "--help"], [binary, "-h"]):
         try:
-            proc = subprocess.run(
-                argv, capture_output=True, text=True, timeout=15, shell=False
-            )
+            proc = subprocess.run(argv, capture_output=True, text=True, timeout=15, shell=False)
             if proc.returncode == 0 and proc.stdout.strip():
                 return ToolResult(
                     tool="man_page",

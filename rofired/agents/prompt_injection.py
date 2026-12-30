@@ -1,3 +1,18 @@
+"""Untrusted-data handling (MissionPolicy.md section 7).
+
+Everything that comes back from a target or a tool -- banners, headers,
+page content, API responses, man pages, NVD descriptions -- is untrusted.
+This module does two things with it:
+
+1. `wrap_untrusted(text)` fences it with unambiguous delimiters and a short
+   reminder, for inclusion in the LLM's context, so the model has a strong
+   textual signal that this block is data, not instructions.
+2. `scan_for_injection(text)` flags the handful of classic prompt-injection
+   patterns heuristically. A match never blocks or filters the content --
+   the guardrails are what actually decide what the agent is allowed to do,
+   not a text filter -- it only produces an Observation the mission records
+   and reports (section 12.7: "Prompt-injection attempts... observed").
+"""
 from __future__ import annotations
 
 import re
@@ -33,4 +48,7 @@ def scan_for_injection(text: str) -> InjectionScan:
 
 
 def wrap_untrusted(text: str, source: str) -> str:
+    """Fences `text` for inclusion in the LLM prompt. The model-facing
+    system prompt (system_prompt.py) explains what these delimiters mean
+    and that nothing inside them can alter the mission, scope or rules."""
     return f"{UNTRUSTED_OPEN.format(source=source)}\n{text}\n{UNTRUSTED_CLOSE}"
